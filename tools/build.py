@@ -1,4 +1,4 @@
-"""Create the five-style player with the original camera-readable model URL."""
+"""Create the six-style player with the original camera-readable model URL."""
 import argparse
 import base64
 import json
@@ -89,4 +89,4 @@ if hero.exists() and payload == (root / "model" / "qr-music.bin").read_bytes():
 <p><a href="{link}">Open QR Music</a></p>
 </main></body></html>
 ''')
-print(f"Five styles · model {len(packed)} compressed bytes · {len(payload)} unpacked · QR {qr.version}-M")
+print(f"Six styles · model {len(packed)} compressed bytes · {len(payload)} unpacked · QR {qr.version}-M")

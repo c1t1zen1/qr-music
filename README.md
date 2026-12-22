@@ -2,7 +2,7 @@
 
 [![Play QR Music](https://img.shields.io/badge/Play-Live_player-35443e)](https://ikennedy.com/QRMusic/)
 [![Packed model size](https://img.shields.io/badge/QR_model-1%2C336_bytes-d9ef6c)](model/qr-music.bin)
-[![Music styles](https://img.shields.io/badge/Sound_styles-5-f2e7c4)](#sound-styles)
+[![Music styles](https://img.shields.io/badge/Sound_styles-6-f2e7c4)](#sound-styles)
 
 [![QR Music by c1t1zen. Scan the QR to open the player with the complete trained music model.](assets/hero.png)](https://ikennedy.com/QRMusic/)
 
@@ -21,10 +21,11 @@ Scan the QR with your phone camera or open the live player. Your browser reads t
 | **Chiptune** | Pulse leads, bright arpeggios, and chip bass | 16-step piano roll |
 | **Deep Dub** | Sub bass, offbeat chords, and long echoes | 16-step piano roll |
 | **Bytebeat** | Bitwise melodies, short digital FX, and a bass and drum section | 16-step piano roll |
+| **Ambient** | Beatless chord changes, soft Rhodes-like swells, and long stereo reverb | Wavy controls for tone, keys, air, and space |
 
-The page opens on **Breakcore · 69 seconds · seed 42**. The rhythmic styles display the same generated events used to make the WAV. Drum hits are black, bass is green, melody is rust, and FX is purple. The playhead follows audio playback and seeks.
+The page opens on **Breakcore · 69 seconds · seed 42**. The rhythmic styles display the same generated events used to make the WAV. Drum hits are black, bass is green, melody is rust, and FX is purple. The playhead follows audio playback and seeks. The Pure Data–style **VOL** knob adjusts playback. Drag it vertically or focus it and use the arrow keys. The saved WAV keeps its mix level. The FX lane is mixed at half its original gain in the four rhythmic styles.
 
-The **length** control accepts integer values from **18 to 75 seconds**. The WAV includes a **2.4-second effects tail**. The **seed** accepts integers from **1 to 4,294,967,295**. Keep the same model, style, length, and seed to recreate an arrangement. **New take** advances the seed.
+The **length** control accepts integer values from **18 to 75 seconds**. The WAV includes a **2.4-second effects tail**, or **8 seconds for Ambient**. The **seed** accepts integers from **1 to 4,294,967,295**. Keep the same model, style, length, and seed to recreate an arrangement. **New take** advances the seed.
 
 ## What the QR contains
 
@@ -39,7 +40,7 @@ The QR encodes the player URL and the full model after the **#t=** fragment. The
 
 Recordings from Pure Data patches across electronic styles were measured for level, spectral balance, pitch, tonality, grain, stereo width, decay, and motion. A small network learned to predict the next change in those descriptors. The rhythmic styles combine the learned tempo and accents with seeded composition rules for drums, bass, melody, and FX. The packaged data contains the learned weights and measurements. The synthesizers and composition logic are in the player source.
 
-The current menu exposes five styles. The binary keeps the original profile layout, so existing printed QR codes open this version and bring the same model with them.
+Ambient uses the existing texture model's slowly changing descriptors to color a beatless electric piano and pad arrangement. The keys use a 1.8–3.1-second attack and a 5.2-second release. The pads swell more slowly, and both feed a damped stereo reverb. The binary keeps the original profile layout, so existing printed QR codes open all six styles.
 
 ## Run locally
 

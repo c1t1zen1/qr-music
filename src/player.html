@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#e9e8e5">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="Five electronic music styles generated from a trained model carried in one QR code.">
+<meta name="description" content="Six electronic music styles generated from a trained model carried in one QR code.">
 <title>QR Music · c1t1zen</title>
 <style>
   :root {
@@ -66,21 +66,36 @@
   .timing { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 9px; align-items: center; margin: 6px 0 10px; }
   input[type="range"] { width: 100%; margin: 0; min-height: 30px; accent-color: #4f625b; }
   #texture { display: block; width: 100%; height: 100px; background: #eeefe9; border: 1px solid #c5c8bf; }
-  .legend { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 4px 13px; color: var(--quiet); }
+  .texture-controls { display: flex; align-items: center; gap: 12px; margin-top: 7px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 13px; color: var(--quiet); }
   .legend span::before { content: ""; display: inline-block; width: .75em; border-top: 2px solid var(--trace); margin-right: 5px; vertical-align: middle; }
+  .volume-knob { position: relative; display: grid; justify-items: center; gap: 2px; width: 42px;
+    padding: 3px 0; flex: none; border: 1px solid var(--rule); background: #ebece6;
+    font: 600 .61rem/1.08 var(--mono); color: var(--quiet); text-align: center; }
+  .volume-knob input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0;
+    cursor: ns-resize; touch-action: none; }
+  .volume-face { position: relative; display: block; width: 25px; height: 25px; border: 1px solid #72796e;
+    border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fafaf5, #cccec4 82%);
+    box-shadow: inset 0 0 0 2px #f1f1e8; }
+  .volume-face::after { content: ""; position: absolute; inset: 1px; border-radius: 50%;
+    background: linear-gradient(#284a37, #284a37) center 1px / 2px 8px no-repeat;
+    transform: rotate(var(--knob-angle, 135deg)); }
+  .volume-knob:focus-within .volume-face { outline: 2px solid #095d90; outline-offset: 1px; }
+  .volume-value { font-variant-numeric: tabular-nums; }
   .sequence {
-    --label-width: clamp(61px, 11vw, 82px);
+    --label-width: clamp(43px, 13vw, 82px);
     --drum: #171b18;
     --bass: #476744;
     --lead: #9e4437;
     --fx: #635380;
     margin-top: 3px;
   }
+  .sequence-layout { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 7px; }
   .sequence-status { display: flex; justify-content: space-between; gap: 9px; margin-bottom: 5px; }
   .sequence-status, .lane-label, .step-labels, .limits { font: .75rem/1.45 var(--mono); color: var(--quiet); }
   .sequence-status #sequence-bar { font-weight: 700; color: var(--text); }
   .step-heading, .lane { display: grid; grid-template-columns: var(--label-width) minmax(0, 1fr); }
-  .step-labels { display: grid; grid-template-columns: repeat(16, 1fr); text-align: center; font-size: clamp(.58rem, 1.95vw, .7rem); }
+  .step-labels { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); text-align: center; font-size: clamp(.52rem, 1.95vw, .7rem); }
   .step-labels span { padding: 2px 0; }
   .step-labels span:nth-child(4n+1) { color: var(--text); font-weight: 700; }
   .step-labels span.active { background: #d7e1d6; color: #243c32; font-weight: 700; }
@@ -140,7 +155,7 @@
   <header>
     <p class="wordmark">c1t1zen</p>
     <h1>QR Music</h1>
-    <p>Five sound styles from one QR model · <strong id="packed-size">@@PACKED_SIZE@@ bytes</strong></p>
+    <p>Six sound styles from one QR model · <strong id="packed-size">@@PACKED_SIZE@@ bytes</strong></p>
     <p class="model-explainer">The QR code you scan or tap carries the full trained model in its link.
       Your browser unpacks it and turns it into sound. The model learned rhythm and timbre
       from recordings of Pure Data patches across electronic music styles.</p>
@@ -171,26 +186,42 @@
           </div>
           <div id="texture-preview" hidden>
             <canvas id="texture" width="880" height="120" role="img" aria-label="Learned texture controls over time"></canvas>
-            <div class="legend" aria-hidden="true">
-              <span style="--trace:#4b6256">Tone</span>
-              <span style="--trace:#935043">Grain</span>
-              <span style="--trace:#58788b">Air</span>
-              <span style="--trace:#84723f">Decay</span>
+            <div class="texture-controls">
+              <div class="legend" aria-hidden="true">
+                <span style="--trace:#4b6256">Tone</span>
+                <span id="texture-grain" style="--trace:#935043">Grain</span>
+                <span style="--trace:#58788b">Air</span>
+                <span id="texture-decay" style="--trace:#84723f">Decay</span>
+              </div>
+              <div id="texture-volume"></div>
             </div>
           </div>
           <section id="sequencer" class="sequence" aria-label="Step sequencer" hidden>
-            <div class="sequence-status">
-              <span id="sequence-bar"></span>
-              <span id="sequence-tempo"></span>
-            </div>
-            <div role="img" aria-labelledby="roll-description">
-              <div class="step-heading" aria-hidden="true">
-                <span class="lane-label">Step</span><div id="step-labels" class="step-labels"></div>
+            <div class="sequence-layout">
+              <div id="sequence-volume">
+                <label id="volume-knob" class="volume-knob" title="Drag up or down to change playback volume">
+                  <span aria-hidden="true">VOL</span>
+                  <span class="volume-face" aria-hidden="true"></span>
+                  <input id="volume" type="range" min="0" max="100" value="100" step="1"
+                    aria-label="Playback volume" aria-valuetext="100 percent">
+                  <span id="volume-value" class="volume-value" aria-hidden="true">100%</span>
+                </label>
               </div>
-              <div id="roll" class="roll" aria-hidden="true">
-                <div id="roll-overlay"><div id="roll-step"></div><div id="roll-playhead"></div></div>
+              <div>
+                <div class="sequence-status">
+                  <span id="sequence-bar"></span>
+                  <span id="sequence-tempo"></span>
+                </div>
+                <div role="img" aria-labelledby="roll-description">
+                  <div class="step-heading" aria-hidden="true">
+                    <span class="lane-label">Step</span><div id="step-labels" class="step-labels"></div>
+                  </div>
+                  <div id="roll" class="roll" aria-hidden="true">
+                    <div id="roll-overlay"><div id="roll-step"></div><div id="roll-playhead"></div></div>
+                  </div>
+                  <p id="roll-description" class="sr-only"></p>
+                </div>
               </div>
-              <p id="roll-description" class="sr-only"></p>
             </div>
           </section>
         </div>

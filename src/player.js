@@ -6,6 +6,8 @@ const seek = $("seek");
 const styleInput = $("style");
 const lengthInput = $("duration");
 const seedInput = $("seed");
+const volumeInput = $("volume");
+const volumeKnob = $("volume-knob");
 const formatNumber = value => Number(value).toLocaleString("en-US");
 const laneNames = [
   ["kick", "Kick"], ["snare", "Snare"], ["hat", "Hi-hat"],
@@ -43,6 +45,53 @@ let seconds = lengthInput.valueAsNumber;
 let renderVersion = 0;
 let sequence;
 let playheadFrame;
+let outputContext, outputGain;
+let volumeDrag;
+
+function updateVolume() {
+  const value = volumeInput.valueAsNumber;
+  volumeKnob.style.setProperty("--knob-angle", (-135 + 2.7 * value) + "deg");
+  volumeInput.setAttribute("aria-valuetext", value + " percent");
+  $("volume-value").textContent = value + "%";
+  if (outputGain) outputGain.gain.setTargetAtTime(value / 100, outputContext.currentTime, 0.015);
+  else audio.volume = value / 100;
+}
+
+volumeInput.addEventListener("input", updateVolume);
+volumeInput.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || volumeDrag) return;
+  event.preventDefault();
+  volumeInput.focus({preventScroll: true});
+  volumeInput.setPointerCapture(event.pointerId);
+  volumeDrag = {id: event.pointerId, x: event.clientX, y: event.clientY, value: volumeInput.valueAsNumber};
+});
+volumeInput.addEventListener("pointermove", event => {
+  if (volumeDrag?.id !== event.pointerId) return;
+  const travel = event.clientX - volumeDrag.x + volumeDrag.y - event.clientY;
+  volumeInput.value = Math.max(0, Math.min(100, Math.round(volumeDrag.value + travel)));
+  updateVolume();
+});
+volumeInput.addEventListener("lostpointercapture", () => { volumeDrag = undefined; });
+
+function unlockVolume() {
+  // A GainNode also controls volume on iOS, where the media element may leave volume to the device.
+  if (!outputGain && typeof AudioContext === "function") {
+    let context;
+    try {
+      context = new AudioContext();
+      const gain = context.createGain();
+      gain.gain.value = volumeInput.valueAsNumber / 100;
+      context.createMediaElementSource(audio).connect(gain).connect(context.destination);
+      audio.volume = 1;
+      outputContext = context;
+      outputGain = gain;
+    } catch {
+      context?.close().catch(() => {});
+      updateVolume();
+    }
+  }
+  return outputContext?.state === "running" ? undefined : outputContext?.resume();
+}
 
 async function modelBytes(hash) {
   const encoded = /^#t=([A-Za-z0-9_-]{1,2200})$/.exec(hash)?.[1];
@@ -140,9 +189,16 @@ function pitchName(note) {
   return names[note % 12] + (Math.floor(note / 12) - 1);
 }
 
-function showSequence() {
+function showSequence(style) {
   $("texture-preview").hidden = Boolean(take.profile);
   $("sequencer").hidden = !take.profile;
+  const volumeSlot = $(take.profile ? "sequence-volume" : "texture-volume");
+  if (volumeKnob.parentElement !== volumeSlot) volumeSlot.append(volumeKnob);
+  const ambient = style === Music.AMBIENT;
+  $("texture-grain").textContent = ambient ? "Keys" : "Grain";
+  $("texture-decay").textContent = ambient ? "Space" : "Decay";
+  $("texture").setAttribute("aria-label", ambient ? "Ambient tone, keys, air, and space over time"
+    : "Learned texture controls over time");
   if (sequence) stepLabels[sequence.step]?.classList.remove("active");
   sequence = undefined;
   if (!take.profile) return;
@@ -274,7 +330,7 @@ async function newTake() {
   const wav = Music.render(nextTake, style, duration, seed);
   take = nextTake;
   seconds = duration;
-  showSequence();
+  showSequence(style);
   const url = URL.createObjectURL(new Blob([wav], {type: "audio/wav"}));
   if (audioUrl) URL.revokeObjectURL(audioUrl);
   audioUrl = url;
@@ -289,10 +345,16 @@ async function newTake() {
   updateTime();
 }
 
-$("play").addEventListener("click", () => {
+$("play").addEventListener("click", async () => {
   if (audio.paused || audio.ended) {
     if (audio.ended) audio.currentTime = 0;
-    audio.play().catch(() => notify("Tap Play again, or save this take as a WAV."));
+    try {
+      const resumed = unlockVolume();
+      await Promise.all([resumed, audio.play()]);
+    } catch {
+      audio.pause();
+      notify("Tap Play again, or save this take as a WAV.");
+    }
   } else {
     audio.pause();
   }
@@ -335,7 +397,8 @@ async function start() {
     if (location.hash !== liveHash) return;
     model = Music.loadModel(bytes);
     for (const option of styleInput.options) {
-      option.disabled = !model.modes && Number(option.value) !== Music.TEXTURE;
+      const id = Number(option.value);
+      option.disabled = !model.modes && id !== Music.TEXTURE && id !== Music.AMBIENT;
     }
     if (!model.modes) styleInput.value = Music.TEXTURE;
     const packedLabel = formatNumber(Math.floor(hash.slice(3).length * 3 / 4)) + " bytes";

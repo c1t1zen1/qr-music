@@ -1,12 +1,12 @@
 "use strict";
 
 const Music = (() => {
-  // IDs are the positions of the original profiles in QRE1. Existing printed
-  // codes keep their byte layout even when the player exposes fewer styles.
-  const BREAKCORE = 1, CHIPTUNE = 2, BYTEBEAT = 3, DEEP_DUB = 4, TEXTURE = 7;
+  // Rhythmic IDs match the original profiles in QRE1. Drone styles use its
+  // texture network and keep existing printed codes compatible.
+  const BREAKCORE = 1, CHIPTUNE = 2, BYTEBEAT = 3, DEEP_DUB = 4, TEXTURE = 7, AMBIENT = 8;
   const STYLES = new Map([
     [BREAKCORE, "Breakcore"], [TEXTURE, "Texture"], [CHIPTUNE, "Chiptune"],
-    [DEEP_DUB, "Deep Dub"], [BYTEBEAT, "Bytebeat"],
+    [DEEP_DUB, "Deep Dub"], [BYTEBEAT, "Bytebeat"], [AMBIENT, "Ambient"],
   ]);
   const PROFILE_COUNT = 7;
   const MODE_BYTES = 37;
@@ -14,7 +14,7 @@ const Music = (() => {
   const PARAMETERS = TextureMusic.PARAMETERS;
   const CONTROL_SECONDS = TextureMusic.CONTROL_SECONDS;
   const SR = 44100;
-  const {sin, exp, floor, tanh, PI} = Math;
+  const {sin, exp, floor, tanh, abs, PI} = Math;
   const TAU = 2 * PI;
   const midi = note => 440 * 2 ** ((note - 69) / 12);
   const clamp = (v, lower, upper) => Math.max(lower, Math.min(upper, v));
@@ -110,8 +110,19 @@ const Music = (() => {
   }
 
   function compose(model, style, seed, seconds) {
-    const textureStyle = {[BREAKCORE]: 0, [CHIPTUNE]: 1, [BYTEBEAT]: 2, [DEEP_DUB]: 0, [TEXTURE]: 1};
+    const textureStyle = {
+      [BREAKCORE]: 0, [CHIPTUNE]: 1, [BYTEBEAT]: 2, [DEEP_DUB]: 0, [TEXTURE]: 1, [AMBIENT]: 2,
+    };
     const controls = TextureMusic.compose(model.texture, textureStyle[style], seed, seconds);
+    if (style === AMBIENT) {
+      // Ease the learned descriptors over several seconds for softer changes in color and space.
+      for (let i = 1; i < controls.length; i++) {
+        for (let j = 0; j < controls[i].length; j++) {
+          controls[i][j] = controls[i - 1][j] + 0.18 * (controls[i][j] - controls[i - 1][j]);
+        }
+      }
+      return {controls, score: [], profile: null};
+    }
     if (!model.modes || style === TEXTURE) return {controls, score: [], profile: null};
 
     const rng = random(seed ^ 0x31ef8bb);
@@ -221,7 +232,110 @@ const Music = (() => {
     return {controls, score: score.sort((a, b) => a.at - b.at), profile, stepDuration};
   }
 
+  function renderAmbient(controls, seconds, seed) {
+    const rng = random(seed ^ 0x6d429bd1);
+    const frames = Math.ceil((seconds + 8) * SR);
+    const left = new Float32Array(frames), right = new Float32Array(frames);
+    const send = new Float32Array(frames);
+    const progressions = [
+      [[36, 55, 59, 62, 64], [33, 55, 57, 59, 64], [41, 53, 57, 60, 64], [43, 55, 57, 60, 62]],
+      [[38, 57, 60, 64, 65], [34, 55, 57, 62, 65], [41, 55, 57, 60, 64], [36, 55, 60, 62, 64]],
+      [[41, 57, 60, 64, 67], [36, 55, 59, 62, 64], [38, 57, 60, 64, 65], [34, 53, 57, 60, 62]],
+    ];
+    const transpose = [-2, 0, 2, 3, 5][floor(rng() * 5)];
+    const chords = progressions[floor(rng() * progressions.length)];
+    const stepLength = 9.4 + rng() * 2.5;
+    const controlsAt = at => controls[Math.min(controls.length - 1, floor(at / CONTROL_SECONDS))];
+    const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+
+    function swell(note, at, hold, pan, level, isKey) {
+      if (at >= seconds - 2.4) return;
+      const tone = controlsAt(at);
+      const attack = (isKey ? 1.8 : 3.4) + rng() * (isKey ? 1.3 : 1.8);
+      const decay = isKey ? 4.8 : 5.5;
+      const sustain = isKey ? 0.72 : 0.84;
+      const release = isKey ? 5.2 : 6.4;
+      const gate = Math.min(seconds - at, hold);
+      const rise = 1 / attack, fall = 1 / decay, releaseRate = 1 / release;
+      const envelope = t => ease(t * rise) * (1 - (1 - sustain) * ease((t - attack) * fall));
+      const releaseLevel = envelope(gate);
+      const start = Math.round(at * SR);
+      const count = Math.min(frames - start, Math.ceil((gate + release) * SR));
+      const omega = TAU * midi(note + transpose);
+      const phaseOffset = rng() * TAU;
+      const spread = 0.0005 + rng() * 0.0018;
+      const l = Math.sqrt((1 - pan) * 0.5), r = Math.sqrt((1 + pan) * 0.5);
+      const brightness = 0.15 + tone[5] * 0.24;
+      const room = 0.58 + tone[8] * 0.22;
+      const air = 0.12 + tone[3] * 0.10;
+      const gain = level * (isKey ? 0.82 + 0.25 * tone[6] : 1);
+      for (let i = 0; i < count; i++) {
+        const t = i / SR;
+        const phase = omega * t;
+        const amplitude = t < gate ? envelope(t) : releaseLevel * (1 - ease((t - gate) * releaseRate));
+        const drift = sin(phaseOffset + t * (isKey ? 1.78 : 0.54));
+        // Tine harmonics follow the slow envelope too, with no separate hammer transient.
+        const wave = isKey
+          ? 0.86 * sin(phase + brightness * sin(phase * 2.007))
+            + 0.12 * sin(phase * 2.001) + 0.048 * sin(phase * 4.003)
+          : 0.56 * sin(phase + 0.11 * drift)
+            + 0.34 * sin(phase * (1 + spread) + phaseOffset) + air * sin(phase * 1.999);
+        const value = wave * gain * amplitude;
+        left[start + i] += l * value * (1 + 0.11 * drift);
+        right[start + i] += r * value * (1 - 0.11 * drift);
+        send[start + i] += value * room;
+      }
+    }
+
+    for (let at = 0, phrase = 0; at < seconds - 3.4; at += stepLength, phrase++) {
+      const chord = chords[phrase % chords.length];
+      chord.forEach((note, i) => {
+        swell(note, at + i * 0.16, stepLength + 0.75, (i - 2) * 0.25, i === 0 ? 0.17 : 0.088, false);
+      });
+      const answer = phrase % 2 ? [3, 1, 4] : [2, 4, 3];
+      answer.forEach((degree, i) => {
+        const octave = i === 2 && rng() > 0.72 ? 12 : 0;
+        swell(chord[degree] + octave, at + 0.9 + i * (stepLength * 0.23) + rng() * 0.62,
+          5.1 + rng() * 1.45, (i - 1) * 0.32, 0.25 - i * 0.036, true);
+      });
+    }
+
+    // A damped four-line feedback network builds a wide, long reverb tail.
+    const tank = [0.0893, 0.1277, 0.1733, 0.2111].map(time => ({
+      buffer: new Float32Array(Math.round(time * SR)), position: 0, damped: 0,
+      feedback: 10 ** (-3 * time / 6.8),
+    }));
+    const preDelay = Math.round(0.046 * SR);
+    const fadeFrames = 1.4 * SR;
+    const spread = [0.50, -0.47, 0.37, -0.39];
+    let peak = 0;
+    for (let i = 0; i < frames; i++) {
+      const input = i >= preDelay ? send[i - preDelay] : 0;
+      let sum = 0;
+      for (let j = 0; j < tank.length; j++) {
+        const line = tank[j];
+        line.damped += 0.23 * (line.buffer[line.position] - line.damped);
+        sum += line.damped;
+      }
+      for (let j = 0; j < tank.length; j++) {
+        const line = tank[j];
+        line.buffer[line.position] = input * spread[j] + (0.5 * sum - line.damped) * line.feedback;
+        line.position++;
+        if (line.position === line.buffer.length) line.position = 0;
+      }
+      const wetL = 0.72 * tank[0].damped - 0.51 * tank[2].damped + 0.31 * tank[1].damped;
+      const wetR = 0.72 * tank[3].damped - 0.51 * tank[1].damped + 0.31 * tank[2].damped;
+      const fade = i < frames - fadeFrames ? 1 : ease((frames - i) / fadeFrames);
+      left[i] = (0.63 * left[i] + 1.28 * wetL) * fade;
+      right[i] = (0.63 * right[i] + 1.28 * wetR) * fade;
+      const localPeak = abs(left[i]) > abs(right[i]) ? abs(left[i]) : abs(right[i]);
+      if (localPeak > peak) peak = localPeak;
+    }
+    return encodeWave(left, right, Math.min(1.08, 0.78 / Math.max(peak, 0.001)));
+  }
+
   function render(plan, style, seconds, seed) {
+    if (style === AMBIENT) return renderAmbient(plan.controls, seconds, seed);
     if (!plan.profile) {
       const rng = random(Math.imul(seed, 0x9e3779b9));
       return TextureMusic.render(plan.controls, 1, seconds, seed, [-4, -2, 0, 2, 4][floor(rng() * 5)]);
@@ -298,7 +412,7 @@ const Music = (() => {
           const phase = TAU * (frequency * t + (variant === 0 ? 480 : -640) * t * t);
           const tone = chip ? Math.sign(sin(phase)) * 0.08 : sin(phase) * 0.08;
           const fragments = variant === 2 && (i >> 8) % 5 > 2 ? 0.16 : 1;
-          return fragments * (0.24 * band() + tone) * envelope;
+          return 0.5 * fragments * (0.24 * band() + tone) * envelope;
         }, 0.005);
       } else if (type === "bass") {
         const frequency = midi(note);
@@ -385,7 +499,7 @@ const Music = (() => {
     return new Uint8Array(wave.buffer);
   }
 
-  return {loadModel, compose, render, STYLES, TEXTURE, PARAMETERS, MODEL_BYTES, CONTROL_SECONDS,
+  return {loadModel, compose, render, STYLES, TEXTURE, AMBIENT, PARAMETERS, MODEL_BYTES, CONTROL_SECONDS,
     LEGACY_BYTES: TextureMusic.MODEL_BYTES};
 })();
 
