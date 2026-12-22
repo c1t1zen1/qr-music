@@ -84,7 +84,7 @@
   .volume-knob:focus-within .volume-face { outline: 2px solid #095d90; outline-offset: 1px; }
   .volume-value { font-variant-numeric: tabular-nums; }
   .sequence {
-    --label-width: clamp(43px, 13vw, 82px);
+    --label-width: clamp(50px, 14vw, 82px);
     --volume-width: 42px;
     --drum: #4a4d4b;
     --bass: #476744;
@@ -106,9 +106,8 @@
   .step-labels span.active { background: #d7e1d6; color: #243c32; font-weight: 700; }
   .roll { position: relative; }
   .lane-group[data-track="fx"] .track { border-bottom-width: 1px; }
-  .lane-group > div:first-child:not(.lane-stack) { display: grid; align-content: center; }
-  .lane-label { display: grid; align-content: center; gap: 1px; padding: 2px 4px 2px 0; line-height: 1.2; }
-  .lane-label small { font-size: .61rem; }
+  .lane-label { display: grid; align-content: center; padding: 2px 4px 2px 0; line-height: 1.2; }
+  .lane-group .lane-label { font-weight: 600; }
   .lane-label[data-kind="bass"] { color: var(--bass); }
   .lane-label[data-kind="lead"] { color: var(--lead); }
   .lane-label[data-kind="fx"] { color: var(--fx); }
@@ -213,7 +212,7 @@
               <span id="sequence-tempo"></span>
             </div>
             <div class="step-heading" aria-hidden="true">
-              <span class="lane-label">Step</span><span class="lane-label volume-heading">VOL</span>
+              <span class="lane-label">Track</span><span class="lane-label volume-heading">VOL</span>
               <div id="step-labels" class="step-labels"></div>
             </div>
             <div id="roll" class="roll">

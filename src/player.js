@@ -9,10 +9,10 @@ const seedInput = $("seed");
 const download = $("download");
 const formatNumber = value => Number(value).toLocaleString("en-US");
 const trackGroups = [
-  ["drums", "Drums", [["kick", "Kick"], ["snare", "Snare"], ["hat", "Hi-hat"]]],
-  ["bass", "Bass", [["bass", "Bass"]]],
-  ["lead", "Melody", [["lead", "Melody"]]],
-  ["fx", "FX", [["fx", "FX"]]],
+  ["drums", "Drums", ["kick", "snare", "hat"]],
+  ["bass", "Bass", ["bass"]],
+  ["lead", "Melody", ["lead"]],
+  ["fx", "FX", ["fx"]],
 ];
 const trackLevels = new Map(trackGroups.map(([id]) => [id, 1]));
 const lanes = new Map();
@@ -26,26 +26,24 @@ for (const [id, title, rows] of trackGroups) {
   const group = document.createElement("div");
   group.className = "lane-group";
   group.dataset.track = id;
-  const labels = document.createElement("div");
+  const label = document.createElement("span");
+  label.className = "lane-label";
+  label.dataset.kind = id;
+  label.textContent = title;
+  label.setAttribute("aria-hidden", "true");
   const tracks = document.createElement("div");
-  labels.setAttribute("aria-hidden", "true");
   tracks.setAttribute("aria-hidden", "true");
-  if (rows.length > 1) labels.className = tracks.className = "lane-stack";
-  for (const [kind, name] of rows) {
-    const label = document.createElement("span");
-    label.className = "lane-label";
-    label.dataset.kind = kind;
-    label.textContent = name;
+  if (rows.length > 1) tracks.className = "lane-stack";
+  for (const kind of rows) {
     const track = document.createElement("div");
     track.className = "track";
     track.dataset.kind = kind;
     if (kind === "bass" || kind === "lead") track.classList.add("pitched");
-    labels.append(label);
     tracks.append(track);
-    lanes.set(kind, {label, track});
+    lanes.set(kind, track);
   }
   const knob = createKnob(title + " volume", value => changeTrackLevel(id, value));
-  group.append(labels, knob, tracks);
+  group.append(label, knob, tracks);
   $("roll").insertBefore(group, $("roll-overlay"));
 }
 for (const [id, name] of Music.STYLES) styleInput.add(new Option(name, id));
@@ -301,12 +299,8 @@ function showSequence(style) {
     const pitches = take.score.filter(event => event.type === kind).map(event => event.note);
     const low = pitches.length ? Math.min(...pitches) : 36;
     const high = pitches.length ? Math.max(...pitches) : 48;
-    const range = document.createElement("small");
-    range.textContent = low === high ? pitchName(low) : pitchName(low) + "–" + pitchName(high);
-    const {label, track} = lanes.get(kind);
-    label.replaceChildren(kind === "bass" ? "Bass" : "Melody", range);
     const rows = Math.max(5, high - low + 1);
-    track.style.setProperty("--pitches", rows);
+    lanes.get(kind).style.setProperty("--pitches", rows);
     registers.set(kind, {high, rows});
   }
 
@@ -327,9 +321,9 @@ function drawBar(bar) {
   sequence.notes = [];
   const start = bar * sequence.barLength;
   const drumCells = new Map();
-  for (const {track} of lanes.values()) track.replaceChildren();
+  for (const track of lanes.values()) track.replaceChildren();
   for (const {event, carry} of sequence.bars[bar]) {
-    const {track} = lanes.get(event.type);
+    const track = lanes.get(event.type);
     const register = sequence.registers.get(event.type);
     const drum = Music.isDrum(event.type);
     const cellKey = event.type + ":" + event.step;
