@@ -17,13 +17,17 @@ Scan the QR with your phone camera or open the live player. Your browser reads t
 | Style | Sound | While it plays |
 | --- | --- | --- |
 | **Breakcore** | Chopped drums, sub bass, and rotating lead phrases | 16-step piano roll |
-| **Texture** | Evolving drone, grains, and resonances | Wavy controls for tone, grain, air, and decay |
+| **Ambient** | Beatless chord changes, soft Rhodes-like swells, and long stereo reverb | Wavy controls for tone, keys, air, and space |
 | **Chiptune** | Pulse leads, bright arpeggios, and chip bass | 16-step piano roll |
 | **Deep Dub** | Sub bass, offbeat chords, and long echoes | 16-step piano roll |
 | **Bytebeat** | Bitwise melodies, short digital FX, and a bass and drum section | 16-step piano roll |
-| **Ambient** | Beatless chord changes, soft Rhodes-like swells, and long stereo reverb | Wavy controls for tone, keys, air, and space |
+| **Texture** | Evolving drone, grains, and resonances | Wavy controls for tone, grain, air, and decay |
 
-The page opens on **Breakcore · 69 seconds · seed 42**. The rhythmic styles display the same generated events used to make the WAV. Drum hits are black, bass is green, melody is rust, and FX is purple. The playhead follows audio playback and seeks. The Pure Data–style **VOL** knob adjusts playback. Drag it vertically or focus it and use the arrow keys. The saved WAV keeps its mix level. The FX lane is mixed at half its original gain in the four rhythmic styles.
+The page opens on **Breakcore · 69 seconds · seed 42**. The rhythmic styles display the same generated events used to make the WAV. Drum hits fill dark gray step cells, bass is green, melody is rust, and FX is purple. The playhead follows audio playback and seeks.
+
+The **VOL** column has separate knobs for Drums, Bass, Melody, and FX. Drag a knob vertically or focus it and use the arrow keys. Ambient and Texture each have one volume knob beside the waveform legend. The FX track starts from the quieter mix.
+
+**Save WAV** renders the current knob levels into the audio. Its RIFF INFO metadata includes the style and seed in the title, the knob percentages in the comment, and the copyright credit **c1t1zen - ikennedy.com/QRMusic**.
 
 The **length** control accepts integer values from **18 to 75 seconds**. The WAV includes a **2.4-second effects tail**, or **8 seconds for Ambient**. The **seed** accepts integers from **1 to 4,294,967,295**. Keep the same model, style, length, and seed to recreate an arrangement. **New take** advances the seed.
 

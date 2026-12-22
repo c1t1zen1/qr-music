@@ -5,8 +5,8 @@ const Music = (() => {
   // texture network and keep existing printed codes compatible.
   const BREAKCORE = 1, CHIPTUNE = 2, BYTEBEAT = 3, DEEP_DUB = 4, TEXTURE = 7, AMBIENT = 8;
   const STYLES = new Map([
-    [BREAKCORE, "Breakcore"], [TEXTURE, "Texture"], [CHIPTUNE, "Chiptune"],
-    [DEEP_DUB, "Deep Dub"], [BYTEBEAT, "Bytebeat"], [AMBIENT, "Ambient"],
+    [BREAKCORE, "Breakcore"], [AMBIENT, "Ambient"], [CHIPTUNE, "Chiptune"],
+    [DEEP_DUB, "Deep Dub"], [BYTEBEAT, "Bytebeat"], [TEXTURE, "Texture"],
   ]);
   const PROFILE_COUNT = 7;
   const MODE_BYTES = 37;
@@ -14,7 +14,7 @@ const Music = (() => {
   const PARAMETERS = TextureMusic.PARAMETERS;
   const CONTROL_SECONDS = TextureMusic.CONTROL_SECONDS;
   const SR = 44100;
-  const {sin, exp, floor, tanh, abs, PI} = Math;
+  const {sin, exp, floor, tanh, abs, min, max, PI} = Math;
   const TAU = 2 * PI;
   const midi = note => 440 * 2 ** ((note - 69) / 12);
   const clamp = (v, lower, upper) => Math.max(lower, Math.min(upper, v));
@@ -340,11 +340,26 @@ const Music = (() => {
       const rng = random(Math.imul(seed, 0x9e3779b9));
       return TextureMusic.render(plan.controls, 1, seconds, seed, [-4, -2, 0, 2, 4][floor(rng() * 5)]);
     }
+    const mix = renderRhythm(plan, style, seconds, seed);
+    const [{left, right}] = mix.tracks.values();
+    return encodeWave(left, right, mix.gain);
+  }
+
+  function isDrum(type) {
+    return type === "kick" || type === "snare" || type === "hat";
+  }
+
+  function renderRhythm(plan, style, seconds, seed, allocateBuffer) {
     const profile = plan.profile;
     const rng = random(seed ^ 0xae137);
     const frames = Math.ceil((seconds + 2.4) * SR);
-    const left = new Float32Array(frames), right = new Float32Array(frames);
-    const aux = new Float32Array(frames);
+    const names = allocateBuffer ? ["drums", "bass", "lead", "fx"] : ["mix"];
+    const tracks = new Map(names.map(name => {
+      const buffer = allocateBuffer?.(frames, SR);
+      const left = buffer ? buffer.getChannelData(0) : new Float32Array(frames);
+      const right = buffer ? buffer.getChannelData(1) : new Float32Array(frames);
+      return [name, {buffer, left, right, aux: new Float32Array(frames), averageL: 0, averageR: 0}];
+    }));
     const slot = plan.stepDuration;
     const level = profile.texture;
     const dub = style === DEEP_DUB;
@@ -352,6 +367,8 @@ const Music = (() => {
     const byte = style === BYTEBEAT;
 
     function voice(event, pan, send, wave, ramp = 0.003) {
+      const name = !allocateBuffer ? "mix" : isDrum(event.type) ? "drums" : event.type;
+      const {left, right, aux} = tracks.get(name);
       const start = Math.round(event.at * SR);
       const length = Math.min(Math.round(event.length * SR), frames - start);
       const l = Math.sqrt((1 - pan) * 0.5), r = Math.sqrt((1 + pan) * 0.5);
@@ -462,25 +479,69 @@ const Music = (() => {
     const delayA = Math.round(slot * (byte ? 2 : 3) * SR);
     const delayB = Math.round(slot * (dub ? 6.02 : chip ? 4 : 5) * SR);
     const feedback = (dub ? 0.54 : 0.21) + level[8] * 0.035;
-    let carry = 0, averageL = 0, averageR = 0, energy = 0, peak = 0;
-    for (let i = 0; i < frames; i++) {
-      const a = i >= delayA ? aux[i - delayA] : 0;
-      const b = i >= delayB ? aux[i - delayB] : 0;
-      carry += (0.14 + level[3] * 0.15) * (a + 0.44 * b - carry);
-      aux[i] += feedback * carry;
-      const room = dub ? 0.64 : 0.37;
-      const l = tanh((left[i] + carry * room + 0.12 * b) * 1.04);
-      const r = tanh((right[i] + carry * room + 0.22 * a - 0.09 * b) * 1.04);
-      averageL += (l - averageL) * 0.0023;
-      averageR += (r - averageR) * 0.0023;
-      const fade = clamp(Math.min(i / (0.032 * SR), (frames - i) / (0.78 * SR)), 0, 1);
-      left[i] = (l - averageL) * fade;
-      right[i] = (r - averageR) * fade;
-      peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
-      energy += (left[i] ** 2 + right[i] ** 2) * 0.5;
+    const damp = 0.14 + level[3] * 0.15;
+    const room = dub ? 0.64 : 0.37;
+    const channels = [...tracks.values()];
+    for (const track of channels) {
+      const {left, right, aux} = track;
+      let carry = 0;
+      for (let i = 0; i < frames; i++) {
+        const a = i >= delayA ? aux[i - delayA] : 0;
+        const b = i >= delayB ? aux[i - delayB] : 0;
+        carry += damp * (a + 0.44 * b - carry);
+        aux[i] += feedback * carry;
+        left[i] += carry * room + 0.12 * b;
+        right[i] += carry * room + 0.22 * a - 0.09 * b;
+      }
+      delete track.aux;
     }
-    const gain = Math.min(2.4, 0.154 / Math.max(0.001, Math.sqrt(energy / frames)), 0.90 / Math.max(0.001, peak));
-    return encodeWave(left, right, gain);
+
+    // Apply the full mix's saturation to each stem at the same point in time.
+    // Once printed into the stems, moving one track fader keeps the others steady.
+    const fadeIn = 0.032 * SR, fadeOut = 0.78 * SR;
+    let energy = 0, peak = 0, subsetPeak = 0;
+    for (let i = 0; i < frames; i++) {
+      let sumL = 0, sumR = 0;
+      for (const track of channels) {
+        sumL += track.left[i];
+        sumR += track.right[i];
+      }
+      const curveL = abs(sumL) > 1e-8 ? tanh(sumL * 1.04) / sumL : 1.04;
+      const curveR = abs(sumR) > 1e-8 ? tanh(sumR * 1.04) / sumR : 1.04;
+      const fade = min(i / fadeIn, (frames - i) / fadeOut, 1);
+      let mixedL = 0, mixedR = 0, absoluteL = 0, absoluteR = 0;
+      for (const track of channels) {
+        const l = track.left[i] * curveL, r = track.right[i] * curveR;
+        track.averageL += (l - track.averageL) * 0.0023;
+        track.averageR += (r - track.averageR) * 0.0023;
+        const dryL = (l - track.averageL) * fade, dryR = (r - track.averageR) * fade;
+        track.left[i] = dryL;
+        track.right[i] = dryR;
+        mixedL += dryL;
+        mixedR += dryR;
+        absoluteL += abs(dryL);
+        absoluteR += abs(dryR);
+      }
+      peak = max(peak, abs(mixedL), abs(mixedR));
+      subsetPeak = max(subsetPeak, (absoluteL + abs(mixedL)) * 0.5, (absoluteR + abs(mixedR)) * 0.5);
+      energy += (mixedL ** 2 + mixedR ** 2) * 0.5;
+    }
+    const gain = Math.min(2.4, 0.154 / Math.max(0.001, Math.sqrt(energy / frames)),
+      0.90 / Math.max(0.001, peak), 0.98 / Math.max(0.001, subsetPeak));
+    return {tracks, gain, frames, seconds: frames / SR};
+  }
+
+  function exportMix(mix, levels) {
+    const left = new Float32Array(mix.frames), right = new Float32Array(mix.frames);
+    for (const [name, track] of mix.tracks) {
+      const level = levels.get(name);
+      if (!level) continue;
+      for (let i = 0; i < mix.frames; i++) {
+        left[i] += track.left[i] * level;
+        right[i] += track.right[i] * level;
+      }
+    }
+    return encodeWave(left, right, mix.gain);
   }
 
   function encodeWave(left, right, gain) {
@@ -499,7 +560,39 @@ const Music = (() => {
     return new Uint8Array(wave.buffer);
   }
 
-  return {loadModel, compose, render, STYLES, TEXTURE, AMBIENT, PARAMETERS, MODEL_BYTES, CONTROL_SECONDS,
+  function tagWave(wav, info, level) {
+    const encoder = new TextEncoder();
+    const tags = Object.entries(info).map(([id, text]) => {
+      const bytes = encoder.encode(text);
+      const size = bytes.length + 1;
+      return {id, bytes, size, paddedSize: size + (size % 2)};
+    });
+    const listSize = 4 + tags.reduce((sum, tag) => sum + 8 + tag.paddedSize, 0);
+    const output = new Uint8Array(wav.length + 8 + listSize);
+    output.set(wav);
+    const view = new DataView(output.buffer);
+    view.setUint32(4, output.length - 8, true);
+    if (level !== 1) {
+      const end = 44 + view.getUint32(40, true);
+      for (let offset = 44; offset < end; offset += 2) {
+        view.setInt16(offset, Math.round(view.getInt16(offset, true) * level), true);
+      }
+    }
+    output.set(encoder.encode("LIST"), wav.length);
+    view.setUint32(wav.length + 4, listSize, true);
+    output.set(encoder.encode("INFO"), wav.length + 8);
+    let offset = wav.length + 12;
+    for (const {id, bytes, size, paddedSize} of tags) {
+      output.set(encoder.encode(id), offset);
+      view.setUint32(offset + 4, size, true);
+      output.set(bytes, offset + 8);
+      offset += 8 + paddedSize;
+    }
+    return output;
+  }
+
+  return {loadModel, compose, render, renderRhythm, exportMix, tagWave, isDrum, STYLES, TEXTURE, AMBIENT,
+    PARAMETERS, MODEL_BYTES, CONTROL_SECONDS,
     LEGACY_BYTES: TextureMusic.MODEL_BYTES};
 })();
 

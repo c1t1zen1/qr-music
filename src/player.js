@@ -6,13 +6,15 @@ const seek = $("seek");
 const styleInput = $("style");
 const lengthInput = $("duration");
 const seedInput = $("seed");
-const volumeInput = $("volume");
-const volumeKnob = $("volume-knob");
+const download = $("download");
 const formatNumber = value => Number(value).toLocaleString("en-US");
-const laneNames = [
-  ["kick", "Kick"], ["snare", "Snare"], ["hat", "Hi-hat"],
-  ["bass", "Bass"], ["lead", "Melody"], ["fx", "FX"],
+const trackGroups = [
+  ["drums", "Drums", [["kick", "Kick"], ["snare", "Snare"], ["hat", "Hi-hat"]]],
+  ["bass", "Bass", [["bass", "Bass"]]],
+  ["lead", "Melody", [["lead", "Melody"]]],
+  ["fx", "FX", [["fx", "FX"]]],
 ];
+const trackLevels = new Map(trackGroups.map(([id]) => [id, 1]));
 const lanes = new Map();
 const stepLabels = Array.from({length: 16}, (_, index) => {
   const label = document.createElement("span");
@@ -20,77 +22,168 @@ const stepLabels = Array.from({length: 16}, (_, index) => {
   $("step-labels").append(label);
   return label;
 });
-for (const [kind, name] of laneNames) {
-  const label = document.createElement("span");
-  label.className = "lane-label";
-  label.dataset.kind = kind;
-  label.textContent = name;
-  const track = document.createElement("div");
-  track.className = "track";
-  track.dataset.kind = kind;
-  if (kind === "bass" || kind === "lead") track.classList.add("pitched");
-  const row = document.createElement("div");
-  row.className = "lane";
-  row.append(label, track);
-  $("roll").insertBefore(row, $("roll-overlay"));
-  lanes.set(kind, {label, track});
+for (const [id, title, rows] of trackGroups) {
+  const group = document.createElement("div");
+  group.className = "lane-group";
+  group.dataset.track = id;
+  const labels = document.createElement("div");
+  const tracks = document.createElement("div");
+  labels.setAttribute("aria-hidden", "true");
+  tracks.setAttribute("aria-hidden", "true");
+  if (rows.length > 1) labels.className = tracks.className = "lane-stack";
+  for (const [kind, name] of rows) {
+    const label = document.createElement("span");
+    label.className = "lane-label";
+    label.dataset.kind = kind;
+    label.textContent = name;
+    const track = document.createElement("div");
+    track.className = "track";
+    track.dataset.kind = kind;
+    if (kind === "bass" || kind === "lead") track.classList.add("pitched");
+    labels.append(label);
+    tracks.append(track);
+    lanes.set(kind, {label, track});
+  }
+  const knob = createKnob(title + " volume", value => changeTrackLevel(id, value));
+  group.append(labels, knob, tracks);
+  $("roll").insertBefore(group, $("roll-overlay"));
 }
 for (const [id, name] of Music.STYLES) styleInput.add(new Option(name, id));
 $("limits").textContent = "Song length " + lengthInput.min + "–" + lengthInput.max
   + " seconds · Seed " + formatNumber(seedInput.min) + "–" + formatNumber(seedInput.max);
 
-let model, audioUrl;
-let take;
+let model, audioUrl, downloadUrl;
+let take, stems, takeName, takeSeed;
 let seconds = lengthInput.valueAsNumber;
 let renderVersion = 0;
 let sequence;
 let playheadFrame;
 let outputContext, outputGain;
-let volumeDrag;
+let droneVolume = 1;
+let startRequest = 0;
+$("texture-volume").append(createKnob("Playback volume", value => {
+  droneVolume = value;
+  if (outputGain) setGain(outputGain, value);
+  else audio.volume = value;
+}));
 
-function updateVolume() {
-  const value = volumeInput.valueAsNumber;
-  volumeKnob.style.setProperty("--knob-angle", (-135 + 2.7 * value) + "deg");
-  volumeInput.setAttribute("aria-valuetext", value + " percent");
-  $("volume-value").textContent = value + "%";
-  if (outputGain) outputGain.gain.setTargetAtTime(value / 100, outputContext.currentTime, 0.015);
-  else audio.volume = value / 100;
+function createKnob(name, setLevel) {
+  const knob = $("volume-control").content.firstElementChild.cloneNode(true);
+  const input = knob.querySelector("input");
+  const display = knob.querySelector(".volume-value");
+  let drag;
+  input.setAttribute("aria-label", name);
+  const update = () => {
+    const value = input.valueAsNumber;
+    knob.style.setProperty("--knob-angle", (-135 + 2.7 * value) + "deg");
+    input.setAttribute("aria-valuetext", value + " percent");
+    display.textContent = value + "%";
+    setLevel(value / 100);
+  };
+  input.addEventListener("input", update);
+  input.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || drag) return;
+    event.preventDefault();
+    input.focus({preventScroll: true});
+    input.setPointerCapture(event.pointerId);
+    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, value: input.valueAsNumber};
+  });
+  input.addEventListener("pointermove", event => {
+    if (drag?.id !== event.pointerId) return;
+    const travel = event.clientX - drag.x + drag.y - event.clientY;
+    input.value = Math.max(0, Math.min(100, Math.round(drag.value + travel)));
+    update();
+  });
+  input.addEventListener("lostpointercapture", () => { drag = undefined; });
+  return knob;
 }
 
-volumeInput.addEventListener("input", updateVolume);
-volumeInput.addEventListener("pointerdown", event => {
-  if (event.button !== 0 || volumeDrag) return;
-  event.preventDefault();
-  volumeInput.focus({preventScroll: true});
-  volumeInput.setPointerCapture(event.pointerId);
-  volumeDrag = {id: event.pointerId, x: event.clientX, y: event.clientY, value: volumeInput.valueAsNumber};
-});
-volumeInput.addEventListener("pointermove", event => {
-  if (volumeDrag?.id !== event.pointerId) return;
-  const travel = event.clientX - volumeDrag.x + volumeDrag.y - event.clientY;
-  volumeInput.value = Math.max(0, Math.min(100, Math.round(volumeDrag.value + travel)));
-  updateVolume();
-});
-volumeInput.addEventListener("lostpointercapture", () => { volumeDrag = undefined; });
+function setGain(node, level) {
+  const now = outputContext.currentTime;
+  node.gain.cancelAndHoldAtTime?.(now);
+  node.gain.setTargetAtTime(level, now, 0.015);
+}
 
-function unlockVolume() {
-  // A GainNode also controls volume on iOS, where the media element may leave volume to the device.
+function changeTrackLevel(name, value) {
+  trackLevels.set(name, value);
+  const channel = stems?.channels.get(name);
+  if (channel) setGain(channel.gain, value * stems.mix.gain);
+}
+
+function context() {
+  outputContext ??= new AudioContext();
+  return outputContext;
+}
+
+function unlockDrone() {
+  // Route through a GainNode so phone browsers use the same volume control.
   if (!outputGain && typeof AudioContext === "function") {
-    let context;
     try {
-      context = new AudioContext();
-      const gain = context.createGain();
-      gain.gain.value = volumeInput.valueAsNumber / 100;
-      context.createMediaElementSource(audio).connect(gain).connect(context.destination);
+      const engine = context();
+      const gain = engine.createGain();
+      gain.gain.value = droneVolume;
+      engine.createMediaElementSource(audio).connect(gain).connect(engine.destination);
       audio.volume = 1;
-      outputContext = context;
       outputGain = gain;
     } catch {
-      context?.close().catch(() => {});
-      updateVolume();
+      audio.volume = droneVolume;
     }
   }
-  return outputContext?.state === "running" ? undefined : outputContext?.resume();
+  return outputGain && outputContext.state !== "running" ? outputContext.resume() : undefined;
+}
+
+function playing() {
+  return stems ? stems.channels.size > 0 : !audio.paused && !audio.ended;
+}
+
+function position() {
+  if (!stems) return audio.currentTime || 0;
+  if (!playing()) return stems.offset;
+  return Math.min(stems.mix.seconds, stems.offset + Math.max(0, outputContext.currentTime - stems.start));
+}
+
+function stopChannels() {
+  const channels = stems.channels;
+  stems.channels = new Map();
+  for (const {source, gain} of channels.values()) {
+    source.onended = null;
+    source.stop();
+    source.disconnect();
+    gain.disconnect();
+  }
+}
+
+function stopPlayback() {
+  startRequest++;
+  if (stems && playing()) {
+    stems.offset = position();
+    stopChannels();
+  } else if (!stems) audio.pause();
+}
+
+function startChannels() {
+  const {mix, offset} = stems;
+  const engine = context();
+  const start = engine.currentTime + 0.020;
+  const channels = new Map();
+  stems.start = start;
+  for (const [name, {buffer}] of mix.tracks) {
+    const source = engine.createBufferSource();
+    source.buffer = buffer;
+    const gain = engine.createGain();
+    gain.gain.value = trackLevels.get(name) * mix.gain;
+    source.connect(gain).connect(engine.destination);
+    channels.set(name, {source, gain});
+  }
+  stems.channels = channels;
+  const first = channels.values().next().value.source;
+  first.onended = () => {
+    if (stems?.channels !== channels) return;
+    stems.offset = mix.seconds;
+    stopChannels();
+    refreshTransport();
+  };
+  for (const {source} of channels.values()) source.start(start, offset);
 }
 
 async function modelBytes(hash) {
@@ -175,7 +268,7 @@ function drawTexture() {
     });
     ctx.stroke();
   });
-  const at = Math.min(width - 1, (audio.currentTime || 0) / seconds * width);
+  const at = Math.min(width - 1, position() / seconds * width);
   ctx.strokeStyle = "#202820";
   ctx.lineWidth = 1.8;
   ctx.beginPath();
@@ -192,8 +285,6 @@ function pitchName(note) {
 function showSequence(style) {
   $("texture-preview").hidden = Boolean(take.profile);
   $("sequencer").hidden = !take.profile;
-  const volumeSlot = $(take.profile ? "sequence-volume" : "texture-volume");
-  if (volumeKnob.parentElement !== volumeSlot) volumeSlot.append(volumeKnob);
   const ambient = style === Music.AMBIENT;
   $("texture-grain").textContent = ambient ? "Keys" : "Grain";
   $("texture-decay").textContent = ambient ? "Space" : "Decay";
@@ -235,21 +326,26 @@ function drawBar(bar) {
   sequence.bar = bar;
   sequence.notes = [];
   const start = bar * sequence.barLength;
+  const drumCells = new Map();
   for (const {track} of lanes.values()) track.replaceChildren();
   for (const {event, carry} of sequence.bars[bar]) {
     const {track} = lanes.get(event.type);
     const register = sequence.registers.get(event.type);
+    const drum = Music.isDrum(event.type);
+    const cellKey = event.type + ":" + event.step;
+    if (drum && drumCells.has(cellKey)) {
+      drumCells.get(cellKey).events.push(event);
+      continue;
+    }
     const exactStep = (event.at - start) / take.stepDuration;
-    // Keep human timing inside the written step. Ratchets still occupy
-    // separate marks within that step, and glow at their actual audio time.
-    const position = carry ? 0 : Math.min(event.step + 0.96, Math.max(event.step, exactStep));
-    const left = position * 100 / 16;
+    const step = carry ? 0 : drum ? event.step : Math.min(event.step + 0.96, Math.max(event.step, exactStep));
+    const left = step * 100 / 16;
     const note = document.createElement("span");
-    note.className = "note";
+    note.className = drum ? "note drum-step" : "note";
     note.dataset.kind = event.type;
     note.dataset.step = String(event.step + 1);
     note.style.left = left + "%";
-    let markWidth = event.type === "fx" ? 2.5 : 1.7;
+    let markWidth = 2.5;
     if (register) {
       const row = register.high - event.note;
       note.dataset.pitch = String(event.note);
@@ -259,17 +355,21 @@ function drawBar(bar) {
       markWidth = Math.max(1, end - left);
       note.title = pitchName(event.note) + (carry ? " held from the previous bar" : " · step " + (event.step + 1));
     } else {
-      note.style.top = "25%";
-      note.style.height = "52%";
       note.title = "Step " + (event.step + 1);
+      if (!drum) {
+        note.style.top = "25%";
+        note.style.height = "52%";
+      }
     }
-    note.style.width = Math.min(100 - left, markWidth) + "%";
+    if (!drum) note.style.width = Math.min(100 - left, markWidth) + "%";
     track.append(note);
-    sequence.notes.push({event, note});
+    const cell = {events: [event], note};
+    if (drum) drumCells.set(cellKey, cell);
+    sequence.notes.push(cell);
   }
   const label = "Bar " + (bar + 1) + " of " + sequence.bars.length;
   $("sequence-bar").textContent = label;
-  $("roll-description").textContent = label + ". Black kick, snare, and hi-hat ticks, green bass, "
+  $("roll-description").textContent = label + ". Dark gray kick, snare, and hi-hat steps, green bass, "
     + "red melody, and purple sound effects. Marks show the notes and drum hits used to render this take.";
 }
 
@@ -286,25 +386,34 @@ function drawSequence(at) {
     $("roll-step").style.left = step * 6.25 + "%";
   }
   $("roll-playhead").style.left = progress + "%";
-  for (const {event, note} of sequence.notes) {
-    const length = event.note === undefined ? Math.min(event.length, take.stepDuration * 0.75) : event.length;
-    note.classList.toggle("active", at >= event.at && at < event.at + length);
+  for (const {events, note} of sequence.notes) {
+    note.classList.toggle("active", events.some(event => {
+      const length = event.note === undefined ? Math.min(event.length, take.stepDuration * 0.75) : event.length;
+      return at >= event.at && at < event.at + length;
+    }));
   }
 }
 
 function advancePlayhead() {
-  if (audio.paused || audio.ended || !sequence) return;
-  drawSequence(audio.currentTime);
+  if (!playing() || !sequence) return;
+  updateTime();
   playheadFrame = requestAnimationFrame(advancePlayhead);
 }
 
 function updateTime() {
-  const position = audio.currentTime || 0;
-  const elapsed = Math.floor(position);
+  const time = position();
+  const elapsed = Math.floor(time);
   $("time").textContent = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
-  if (!seek.disabled) seek.value = position;
-  if (sequence && (audio.paused || audio.ended)) drawSequence(position);
+  if (!seek.disabled) seek.value = time;
+  if (sequence) drawSequence(time);
   if (take && !take.profile) drawTexture();
+}
+
+function refreshTransport() {
+  $("play").textContent = playing() ? "Pause" : "Play";
+  cancelAnimationFrame(playheadFrame);
+  updateTime();
+  if (playing() && sequence) playheadFrame = requestAnimationFrame(advancePlayhead);
 }
 
 function notify(message = "") {
@@ -318,64 +427,126 @@ async function newTake() {
   const style = Number(styleInput.value);
   const seed = seedInput.valueAsNumber;
   const duration = lengthInput.valueAsNumber;
-  audio.pause();
+  stopPlayback();
+  stems = undefined;
+  sequence = undefined;
+  take = undefined;
+  cancelAnimationFrame(playheadFrame);
+  if (audioUrl) {
+    audio.removeAttribute("src");
+    audio.load();
+    URL.revokeObjectURL(audioUrl);
+  }
+  audioUrl = undefined;
   $("play").disabled = true;
+  $("play").textContent = "Play";
   seek.disabled = true;
   $("take").textContent = "Rendering audio…";
-  $("download").hidden = true;
+  download.hidden = true;
   notify();
   await new Promise(resolve => setTimeout(resolve, 25));
   if (version !== renderVersion) return;
-  const nextTake = Music.compose(model, style, seed, duration);
-  const wav = Music.render(nextTake, style, duration, seed);
-  take = nextTake;
-  seconds = duration;
-  showSequence(style);
-  const url = URL.createObjectURL(new Blob([wav], {type: "audio/wav"}));
-  if (audioUrl) URL.revokeObjectURL(audioUrl);
-  audioUrl = url;
-  audio.src = url;
-  seek.value = 0;
-  $("play").disabled = false;
-  $("download").href = url;
-  const name = Music.STYLES.get(style);
-  $("download").download = "qr-music-" + name.toLowerCase().replaceAll(" ", "-") + "-" + seed + ".wav";
-  $("download").hidden = false;
-  $("take").textContent = name + " · " + seconds + " seconds · Seed " + formatNumber(seed);
-  updateTime();
+  try {
+    const nextTake = Music.compose(model, style, seed, duration);
+    if (nextTake.profile) {
+      const mix = Music.renderRhythm(nextTake, style, duration, seed, (length, sampleRate) =>
+        new AudioBuffer({numberOfChannels: 2, length, sampleRate}));
+      stems = {mix, offset: 0, start: 0, channels: new Map()};
+      seek.max = mix.seconds;
+      seek.disabled = false;
+    } else {
+      nextTake.wav = Music.render(nextTake, style, duration, seed);
+      audioUrl = URL.createObjectURL(new Blob([nextTake.wav], {type: "audio/wav"}));
+      audio.src = audioUrl;
+    }
+    take = nextTake;
+    seconds = duration;
+    takeName = Music.STYLES.get(style);
+    takeSeed = seed;
+    showSequence(style);
+    seek.value = 0;
+    $("play").disabled = false;
+    download.href = "#download";
+    download.download = "qr-music-" + takeName.toLowerCase().replaceAll(" ", "-") + "-" + seed + ".wav";
+    download.hidden = false;
+    $("take").textContent = takeName + " · " + seconds + " seconds · Seed " + formatNumber(seed);
+    refreshTransport();
+  } catch {
+    $("take").textContent = "";
+    notify("This take could not be rendered. Try a shorter length or another style.");
+  }
 }
 
+download.addEventListener("click", event => {
+  try {
+    const levels = stems ? trackGroups.map(([id, name]) => name + "=" + Math.round(trackLevels.get(id) * 100) + "%")
+      : ["Volume=" + Math.round(droneVolume * 100) + "%"];
+    const mix = stems ? Music.exportMix(stems.mix, trackLevels) : take.wav;
+    const wav = Music.tagWave(mix, {
+      INAM: "QR Music - " + takeName + " - Seed " + takeSeed,
+      IART: "c1t1zen",
+      ICOP: "c1t1zen - ikennedy.com/QRMusic",
+      ICMT: levels.join("; "),
+    }, stems ? 1 : droneVolume);
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    downloadUrl = URL.createObjectURL(new Blob([wav], {type: "audio/wav"}));
+    download.href = downloadUrl;
+  } catch {
+    event.preventDefault();
+    notify("This mix could not be saved. Try again with a shorter take.");
+  }
+});
+
 $("play").addEventListener("click", async () => {
-  if (audio.paused || audio.ended) {
-    if (audio.ended) audio.currentTime = 0;
-    try {
-      const resumed = unlockVolume();
+  if (playing()) {
+    stopPlayback();
+    refreshTransport();
+    return;
+  }
+  const request = ++startRequest;
+  try {
+    if (stems) {
+      const engine = context();
+      if (engine.state !== "running") await engine.resume();
+      if (request !== startRequest) return;
+      if (stems.offset >= stems.mix.seconds) stems.offset = 0;
+      startChannels();
+      refreshTransport();
+    } else {
+      if (audio.ended) audio.currentTime = 0;
+      const resumed = unlockDrone();
       await Promise.all([resumed, audio.play()]);
-    } catch {
-      audio.pause();
-      notify("Tap Play again, or save this take as a WAV.");
     }
-  } else {
-    audio.pause();
+  } catch {
+    if (request !== startRequest) return;
+    stopPlayback();
+    refreshTransport();
+    notify("Tap Play again, or save this take as a WAV.");
   }
 });
 audio.addEventListener("loadedmetadata", () => {
-  if (Number.isFinite(audio.duration)) {
+  if (!stems && Number.isFinite(audio.duration)) {
     seek.max = audio.duration;
     seek.disabled = false;
     updateTime();
   }
 });
-audio.addEventListener("timeupdate", updateTime);
+audio.addEventListener("timeupdate", () => { if (!stems) updateTime(); });
 for (const name of ["play", "pause", "ended"]) {
-  audio.addEventListener(name, () => {
-    $("play").textContent = audio.paused || audio.ended ? "Play" : "Pause";
-    cancelAnimationFrame(playheadFrame);
-    if (name === "play") advancePlayhead();
-    else updateTime();
-  });
+  audio.addEventListener(name, () => { if (!stems) refreshTransport(); });
 }
-seek.addEventListener("input", () => { audio.currentTime = Number(seek.value); });
+seek.addEventListener("input", () => {
+  const target = Number(seek.value);
+  if (!stems) {
+    audio.currentTime = target;
+    return;
+  }
+  const resume = playing();
+  if (resume) stopChannels();
+  stems.offset = Math.min(stems.mix.seconds, target);
+  if (resume && stems.offset < stems.mix.seconds) startChannels();
+  refreshTransport();
+});
 for (const id of ["style", "duration", "seed"]) $(id).addEventListener("change", newTake);
 $("variation").addEventListener("click", () => {
   const seed = seedInput.valueAsNumber;
@@ -388,7 +559,7 @@ async function start() {
   const liveHash = location.hash;
   const hash = liveHash || previewHash;
   ++renderVersion;
-  audio.pause();
+  stopPlayback();
   $("player").hidden = true;
   $("loading").hidden = false;
   $("loading").textContent = "Reading the sound model…";

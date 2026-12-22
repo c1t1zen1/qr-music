@@ -69,9 +69,10 @@
   .texture-controls { display: flex; align-items: center; gap: 12px; margin-top: 7px; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 13px; color: var(--quiet); }
   .legend span::before { content: ""; display: inline-block; width: .75em; border-top: 2px solid var(--trace); margin-right: 5px; vertical-align: middle; }
-  .volume-knob { position: relative; display: grid; justify-items: center; gap: 2px; width: 42px;
-    padding: 3px 0; flex: none; border: 1px solid var(--rule); background: #ebece6;
+  .volume-knob { position: relative; display: grid; justify-items: center; align-content: center; gap: 2px;
+    min-height: 40px; width: 100%; flex: none;
     font: 600 .61rem/1.08 var(--mono); color: var(--quiet); text-align: center; }
+  #texture-volume { flex: 0 0 42px; }
   .volume-knob input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0;
     cursor: ns-resize; touch-action: none; }
   .volume-face { position: relative; display: block; width: 25px; height: 25px; border: 1px solid #72796e;
@@ -84,22 +85,28 @@
   .volume-value { font-variant-numeric: tabular-nums; }
   .sequence {
     --label-width: clamp(43px, 13vw, 82px);
-    --drum: #171b18;
+    --volume-width: 42px;
+    --drum: #4a4d4b;
     --bass: #476744;
     --lead: #9e4437;
     --fx: #635380;
     margin-top: 3px;
   }
-  .sequence-layout { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 7px; }
   .sequence-status { display: flex; justify-content: space-between; gap: 9px; margin-bottom: 5px; }
   .sequence-status, .lane-label, .step-labels, .limits { font: .75rem/1.45 var(--mono); color: var(--quiet); }
   .sequence-status #sequence-bar { font-weight: 700; color: var(--text); }
-  .step-heading, .lane { display: grid; grid-template-columns: var(--label-width) minmax(0, 1fr); }
+  .step-heading, .lane-group { display: grid;
+    grid-template-columns: var(--label-width) var(--volume-width) minmax(0, 1fr); }
+  .volume-heading { justify-content: center; font-size: .64rem; }
+  .lane-group .volume-knob { align-self: center; }
+  .lane-stack { display: grid; grid-auto-rows: 19px; }
   .step-labels { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); text-align: center; font-size: clamp(.52rem, 1.95vw, .7rem); }
   .step-labels span { padding: 2px 0; }
   .step-labels span:nth-child(4n+1) { color: var(--text); font-weight: 700; }
   .step-labels span.active { background: #d7e1d6; color: #243c32; font-weight: 700; }
-  .roll { position: relative; border-bottom: 1px solid #bcc2b8; }
+  .roll { position: relative; }
+  .lane-group[data-track="fx"] .track { border-bottom-width: 1px; }
+  .lane-group > div:first-child:not(.lane-stack) { display: grid; align-content: center; }
   .lane-label { display: grid; align-content: center; gap: 1px; padding: 2px 4px 2px 0; line-height: 1.2; }
   .lane-label small { font-size: .61rem; }
   .lane-label[data-kind="bass"] { color: var(--bass); }
@@ -121,12 +128,16 @@
     background-size: 25% 100%, 6.25% 100%, 100% calc(100% / var(--pitches, 12));
   }
   .track[data-kind="bass"] { height: 50px; }
+  .track[data-kind="fx"] { min-height: 40px; }
   .note { position: absolute; min-width: 2px; border-radius: 1px; background: var(--drum); z-index: 1; }
   .note[data-kind="bass"] { background: var(--bass); }
   .note[data-kind="lead"] { background: var(--lead); }
   .note[data-kind="fx"] { background: var(--fx); }
   .note.active { outline: 1px solid #fff; outline-offset: 0; z-index: 2; }
-  #roll-overlay { position: absolute; inset: 0 1px 0 calc(var(--label-width) + 1px); pointer-events: none; }
+  .note.drum-step { inset-block: 0; width: 6.25%; border-radius: 0; }
+  .note.drum-step.active { outline: 0; box-shadow: inset 0 0 0 1px #c4c9c2; }
+  #roll-overlay { position: absolute; inset: 0 1px 0 calc(var(--label-width) + var(--volume-width) + 1px);
+    pointer-events: none; }
   #roll-step, #roll-playhead { position: absolute; top: 0; bottom: 0; }
   #roll-step { width: 6.25%; background: #94b19c36; }
   #roll-playhead { z-index: 3; border-left: 1px solid #2b5b47; }
@@ -197,33 +208,26 @@
             </div>
           </div>
           <section id="sequencer" class="sequence" aria-label="Step sequencer" hidden>
-            <div class="sequence-layout">
-              <div id="sequence-volume">
-                <label id="volume-knob" class="volume-knob" title="Drag up or down to change playback volume">
-                  <span aria-hidden="true">VOL</span>
-                  <span class="volume-face" aria-hidden="true"></span>
-                  <input id="volume" type="range" min="0" max="100" value="100" step="1"
-                    aria-label="Playback volume" aria-valuetext="100 percent">
-                  <span id="volume-value" class="volume-value" aria-hidden="true">100%</span>
-                </label>
-              </div>
-              <div>
-                <div class="sequence-status">
-                  <span id="sequence-bar"></span>
-                  <span id="sequence-tempo"></span>
-                </div>
-                <div role="img" aria-labelledby="roll-description">
-                  <div class="step-heading" aria-hidden="true">
-                    <span class="lane-label">Step</span><div id="step-labels" class="step-labels"></div>
-                  </div>
-                  <div id="roll" class="roll" aria-hidden="true">
-                    <div id="roll-overlay"><div id="roll-step"></div><div id="roll-playhead"></div></div>
-                  </div>
-                  <p id="roll-description" class="sr-only"></p>
-                </div>
-              </div>
+            <div class="sequence-status">
+              <span id="sequence-bar"></span>
+              <span id="sequence-tempo"></span>
             </div>
+            <div class="step-heading" aria-hidden="true">
+              <span class="lane-label">Step</span><span class="lane-label volume-heading">VOL</span>
+              <div id="step-labels" class="step-labels"></div>
+            </div>
+            <div id="roll" class="roll">
+              <div id="roll-overlay" aria-hidden="true"><div id="roll-step"></div><div id="roll-playhead"></div></div>
+            </div>
+            <p id="roll-description" class="sr-only"></p>
           </section>
+          <template id="volume-control">
+            <label class="volume-knob" title="Drag up or down to change volume">
+              <span class="volume-face" aria-hidden="true"></span>
+              <input type="range" min="0" max="100" value="100" step="1" aria-valuetext="100 percent">
+              <span class="volume-value" aria-hidden="true">100%</span>
+            </label>
+          </template>
         </div>
         <p class="notice" id="notice" role="status" hidden></p>
       </div>

@@ -80,7 +80,7 @@ draw.line((102, 863, 998, 863), fill=(58, 78, 64), width=2)
 
 packed_size = len(zlib.compress((root / "model" / "qr-music.bin").read_bytes(), 9))
 write((102, 884), f"{packed_size:,} COMPRESSED BYTES  /  6 SOUND STYLES", mono, 23, acid)
-write((102, 935), "BREAKCORE · TEXTURE · CHIPTUNE · DEEP DUB · BYTEBEAT · AMBIENT", mono, 17, muted)
+write((102, 935), "BREAKCORE · AMBIENT · CHIPTUNE · DEEP DUB · BYTEBEAT · TEXTURE", mono, 17, muted)
 
 panel = (1057, 88, 1822, 939)
 draw.rectangle(panel, fill=paper)
